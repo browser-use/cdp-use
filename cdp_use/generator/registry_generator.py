@@ -109,7 +109,10 @@ class RegistryGenerator:
         content += '        """Cancel the async handlers still running, except the caller; does not wait for them."""\n'
         content += "        for task in self._tasks:\n"
         content += "            # Not twice: a second stop() must not interrupt a handler already cleaning up.\n"
-        content += "            if task is not asyncio.current_task() and not task.cancelling():\n"
+        content += "            # (A callback may return a plain Future, which has no cancelling().)\n"
+        content += "            if task is asyncio.current_task():\n"
+        content += "                continue\n"
+        content += "            if not (isinstance(task, asyncio.Task) and task.cancelling()):\n"
         content += "                task.cancel()\n\n"
 
         content += "    def clear(self) -> None:\n"

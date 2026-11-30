@@ -91,7 +91,10 @@ class EventRegistry:
         """Cancel the async handlers still running, except the caller; does not wait for them."""
         for task in self._tasks:
             # Not twice: a second stop() must not interrupt a handler already cleaning up.
-            if task is not asyncio.current_task() and not task.cancelling():
+            # (A callback may return a plain Future, which has no cancelling().)
+            if task is asyncio.current_task():
+                continue
+            if not (isinstance(task, asyncio.Task) and task.cancelling()):
                 task.cancel()
 
     def clear(self) -> None:
