@@ -18,7 +18,6 @@ class EventRegistry:
     def __init__(self):
         self._handlers: Dict[str, Callable[[Any, Optional[str]], None]] = {}
         self._tasks: set[asyncio.Task] = set()
-        self._closed = False
 
     def register(
         self,
@@ -66,8 +65,6 @@ class EventRegistry:
         Returns:
             True if a handler was found and called, False otherwise
         """
-        if self._closed:
-            return False
         if method in self._handlers:
             try:
                 handler = self._handlers[method]
@@ -90,21 +87,11 @@ class EventRegistry:
                 f"Error in event handler for {method}", exc_info=task.exception()
             )
 
-    def running(self, task: Optional[asyncio.Task]) -> bool:
-        """Whether task is an async handler still running."""
-        return task in self._tasks
-
-    def open(self) -> None:
-        """Dispatch events again after close()."""
-        self._closed = False
-
-    async def close(self, skip: Optional[asyncio.Task] = None) -> None:
-        """Dispatch no more events; cancel the async handlers still running, except skip, and wait for them."""
-        self._closed = True
-        tasks = [t for t in self._tasks if t is not skip]
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+    def cancel_tasks(self) -> None:
+        """Cancel the async handlers still running, except the caller; does not wait for them."""
+        for task in self._tasks:
+            if task is not asyncio.current_task():
+                task.cancel()
 
     def clear(self) -> None:
         """Clear all registered handlers."""

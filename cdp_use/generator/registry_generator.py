@@ -31,8 +31,7 @@ class RegistryGenerator:
         content += '    """Central registry for managing CDP event callbacks."""\n\n'
         content += "    def __init__(self):\n"
         content += "        self._handlers: Dict[str, Callable[[Any, Optional[str]], None]] = {}\n"
-        content += "        self._tasks: set[asyncio.Task] = set()\n"
-        content += "        self._closed = False\n\n"
+        content += "        self._tasks: set[asyncio.Task] = set()\n\n"
 
         content += "    def register(\n"
         content += "        self,\n"
@@ -86,8 +85,6 @@ class RegistryGenerator:
             "            True if a handler was found and called, False otherwise\n"
         )
         content += '        """\n'
-        content += "        if self._closed:\n"
-        content += "            return False\n"
         content += "        if method in self._handlers:\n"
         content += "            try:\n"
         content += "                handler = self._handlers[method]\n"
@@ -108,21 +105,11 @@ class RegistryGenerator:
         content += "        if not task.cancelled() and task.exception() is not None:\n"
         content += '            logger.error(f"Error in event handler for {method}", exc_info=task.exception())\n\n'
 
-        content += "    def running(self, task: Optional[asyncio.Task]) -> bool:\n"
-        content += '        """Whether task is an async handler still running."""\n'
-        content += "        return task in self._tasks\n\n"
-
-        content += "    def open(self) -> None:\n"
-        content += '        """Dispatch events again after close()."""\n'
-        content += "        self._closed = False\n\n"
-
-        content += "    async def close(self, skip: Optional[asyncio.Task] = None) -> None:\n"
-        content += '        """Dispatch no more events; cancel the async handlers still running, except skip, and wait for them."""\n'
-        content += "        self._closed = True\n"
-        content += "        tasks = [t for t in self._tasks if t is not skip]\n"
-        content += "        for task in tasks:\n"
-        content += "            task.cancel()\n"
-        content += "        await asyncio.gather(*tasks, return_exceptions=True)\n\n"
+        content += "    def cancel_tasks(self) -> None:\n"
+        content += '        """Cancel the async handlers still running, except the caller; does not wait for them."""\n'
+        content += "        for task in self._tasks:\n"
+        content += "            if task is not asyncio.current_task():\n"
+        content += "                task.cancel()\n\n"
 
         content += "    def clear(self) -> None:\n"
         content += '        """Clear all registered handlers."""\n'
