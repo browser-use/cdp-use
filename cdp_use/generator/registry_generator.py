@@ -20,6 +20,7 @@ class RegistryGenerator:
 """
         content += '"""CDP Event Registry"""\n\n'
 
+        content += "import asyncio\n"
         content += "import logging\n"
         content += "import inspect\n"
         content += "from typing import Any, Callable, Dict, Optional\n\n"
@@ -29,7 +30,8 @@ class RegistryGenerator:
         content += "class EventRegistry:\n"
         content += '    """Central registry for managing CDP event callbacks."""\n\n'
         content += "    def __init__(self):\n"
-        content += "        self._handlers: Dict[str, Callable[[Any, Optional[str]], None]] = {}\n\n"
+        content += "        self._handlers: Dict[str, Callable[[Any, Optional[str]], None]] = {}\n"
+        content += "        self._tasks: set[asyncio.Task] = set()\n\n"
 
         content += "    def register(\n"
         content += "        self,\n"
@@ -47,6 +49,9 @@ class RegistryGenerator:
         content += (
             "                     Receives (event_data, session_id) as parameters.\n"
         )
+        content += "                     A sync callback runs inline, in event order. An async callback\n"
+        content += "                     runs as a task, so it can await CDP commands; async callbacks\n"
+        content += "                     for successive events may overlap and finish out of order.\n"
         content += '        """\n'
         content += '        logger.debug(f"Registering handler for {method}")\n'
         content += "        self._handlers[method] = callback\n\n"
@@ -85,12 +90,30 @@ class RegistryGenerator:
         content += "                handler = self._handlers[method]\n"
         content += "                result = handler(params, session_id)\n"
         content += "                if inspect.isawaitable(result):\n"
-        content += "                    await result\n"
+        content += "                    # A task, so a handler awaiting a CDP reply does not block the read loop that delivers it.\n"
+        content += "                    task = asyncio.ensure_future(result)\n"
+        content += "                    self._tasks.add(task)\n"
+        content += "                    task.add_done_callback(lambda t: self._finish(method, t))\n"
         content += "                return True\n"
         content += "            except Exception as e:\n"
         content += '                logger.error(f"Error in event handler for {method}: {e}")\n'
         content += "                return False\n"
         content += "        return False\n\n"
+
+        content += "    def _finish(self, method: str, task: asyncio.Task) -> None:\n"
+        content += "        self._tasks.discard(task)\n"
+        content += "        if not task.cancelled() and task.exception() is not None:\n"
+        content += '            logger.error(f"Error in event handler for {method}", exc_info=task.exception())\n\n'
+
+        content += "    def cancel_tasks(self) -> None:\n"
+        content += '        """Cancel the async handlers still running, except the caller; does not wait for them."""\n'
+        content += "        for task in self._tasks:\n"
+        content += "            # Not twice: a second stop() must not interrupt a handler already cleaning up.\n"
+        content += "            # (A callback may return a plain Future, which has no cancelling().)\n"
+        content += "            if task is asyncio.current_task():\n"
+        content += "                continue\n"
+        content += "            if not (isinstance(task, asyncio.Task) and task.cancelling()):\n"
+        content += "                task.cancel()\n\n"
 
         content += "    def clear(self) -> None:\n"
         content += '        """Clear all registered handlers."""\n'

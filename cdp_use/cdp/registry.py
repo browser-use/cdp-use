@@ -4,6 +4,7 @@
 
 """CDP Event Registry"""
 
+import asyncio
 import logging
 import inspect
 from typing import Any, Callable, Dict, Optional
@@ -16,6 +17,7 @@ class EventRegistry:
 
     def __init__(self):
         self._handlers: Dict[str, Callable[[Any, Optional[str]], None]] = {}
+        self._tasks: set[asyncio.Task] = set()
 
     def register(
         self,
@@ -29,6 +31,9 @@ class EventRegistry:
             method: The CDP method name (e.g., "Page.frameAttached")
             callback: Function to call when event occurs.
                      Receives (event_data, session_id) as parameters.
+                     A sync callback runs inline, in event order. An async callback
+                     runs as a task, so it can await CDP commands; async callbacks
+                     for successive events may overlap and finish out of order.
         """
         logger.debug(f"Registering handler for {method}")
         self._handlers[method] = callback
@@ -65,12 +70,32 @@ class EventRegistry:
                 handler = self._handlers[method]
                 result = handler(params, session_id)
                 if inspect.isawaitable(result):
-                    await result
+                    # A task, so a handler awaiting a CDP reply does not block the read loop that delivers it.
+                    task = asyncio.ensure_future(result)
+                    self._tasks.add(task)
+                    task.add_done_callback(lambda t: self._finish(method, t))
                 return True
             except Exception as e:
                 logger.error(f"Error in event handler for {method}: {e}")
                 return False
         return False
+
+    def _finish(self, method: str, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.error(
+                f"Error in event handler for {method}", exc_info=task.exception()
+            )
+
+    def cancel_tasks(self) -> None:
+        """Cancel the async handlers still running, except the caller; does not wait for them."""
+        for task in self._tasks:
+            # Not twice: a second stop() must not interrupt a handler already cleaning up.
+            # (A callback may return a plain Future, which has no cancelling().)
+            if task is asyncio.current_task():
+                continue
+            if not (isinstance(task, asyncio.Task) and task.cancelling()):
+                task.cancel()
 
     def clear(self) -> None:
         """Clear all registered handlers."""
