@@ -87,10 +87,9 @@ class EventRegistry:
                 f"Error in event handler for {method}", exc_info=task.exception()
             )
 
-    async def cancel_tasks(self) -> None:
-        """Cancel the async handlers still running and wait for them to finish."""
-        # Skip the caller: a handler that calls stop() must not cancel itself.
-        tasks = [t for t in self._tasks if t is not asyncio.current_task()]
+    async def cancel_tasks(self, skip: Optional[asyncio.Task] = None) -> None:
+        """Cancel the async handlers still running, except skip, and wait for them to finish."""
+        tasks = [t for t in self._tasks if t is not skip]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

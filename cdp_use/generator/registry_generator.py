@@ -105,10 +105,9 @@ class RegistryGenerator:
         content += "        if not task.cancelled() and task.exception() is not None:\n"
         content += '            logger.error(f"Error in event handler for {method}", exc_info=task.exception())\n\n'
 
-        content += "    async def cancel_tasks(self) -> None:\n"
-        content += '        """Cancel the async handlers still running and wait for them to finish."""\n'
-        content += "        # Skip the caller: a handler that calls stop() must not cancel itself.\n"
-        content += "        tasks = [t for t in self._tasks if t is not asyncio.current_task()]\n"
+        content += "    async def cancel_tasks(self, skip: Optional[asyncio.Task] = None) -> None:\n"
+        content += '        """Cancel the async handlers still running, except skip, and wait for them to finish."""\n'
+        content += "        tasks = [t for t in self._tasks if t is not skip]\n"
         content += "        for task in tasks:\n"
         content += "            task.cancel()\n"
         content += "        await asyncio.gather(*tasks, return_exceptions=True)\n\n"

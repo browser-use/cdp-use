@@ -240,6 +240,7 @@ class CDPClient:
         self.msg_id: int = 0
         self.pending_requests: Dict[int, asyncio.Future] = {}
         self._message_handler_task = None
+        self._stop_task: Optional[asyncio.Task] = None
 
         # Initialize the type-safe CDP library
         from cdp_use.cdp.library import CDPLibrary
@@ -274,13 +275,21 @@ class CDPClient:
         }
         if self.additional_headers:
             connect_kwargs["additional_headers"] = self.additional_headers
+        self._stop_task = None
         self.ws = await websockets.connect(self.url, **connect_kwargs)
         self._message_handler_task = asyncio.create_task(self._handle_messages())
 
     async def stop(self):
         """Stop the message handler and close the WebSocket connection"""
-        # Cancel async event handlers while the read loop can still deliver replies to their cleanup.
-        await self._event_registry.cancel_tasks()
+        # One shutdown at a time: a later or concurrent caller waits for the first.
+        if self._stop_task is None:
+            self._stop_task = asyncio.ensure_future(self._stop(asyncio.current_task()))
+        await asyncio.shield(self._stop_task)
+
+    async def _stop(self, caller: Optional[asyncio.Task]):
+        # Cancel async event handlers, except one that called stop(), while the read loop
+        # can still deliver replies to their cleanup; it dispatches no new events meanwhile.
+        await self._event_registry.cancel_tasks(skip=caller)
 
         # Cancel the message handler task
         if self._message_handler_task:
@@ -301,9 +310,6 @@ class CDPClient:
         if self.ws:
             await self.ws.close()
             self.ws = None
-
-        # Handlers started by events that arrived meanwhile; their CDP commands now fail at once.
-        await self._event_registry.cancel_tasks()
 
     async def _handle_messages(self):
         """Continuously handle incoming messages"""
@@ -334,6 +340,8 @@ class CDPClient:
 
                 # Handle event messages (without id, but with method)
                 elif "method" in data:
+                    if self._stop_task is not None:
+                        continue  # stopping: start no new handlers
                     method = data["method"]
                     params = data.get("params", {})
                     session_id = data.get("sessionId")
@@ -404,7 +412,7 @@ class CDPClient:
 
         Useful for custom domains (e.g., BrowserUse) where events are
         produced by your application rather than the browser.
-        An async handler runs as a task: this returns once it is started,
+        An async handler runs as a task: this returns once it is scheduled,
         not when it finishes, and its errors are logged, not returned.
         """
         return await self._event_registry.handle_event(method, params or {}, session_id)
