@@ -49,6 +49,9 @@ class RegistryGenerator:
         content += (
             "                     Receives (event_data, session_id) as parameters.\n"
         )
+        content += "                     A sync callback runs inline, in event order. An async callback\n"
+        content += "                     runs as a task, so it can await CDP commands; async callbacks\n"
+        content += "                     for successive events may overlap and finish out of order.\n"
         content += '        """\n'
         content += '        logger.debug(f"Registering handler for {method}")\n'
         content += "        self._handlers[method] = callback\n\n"
@@ -100,11 +103,12 @@ class RegistryGenerator:
         content += "    def _finish(self, method: str, task: asyncio.Task) -> None:\n"
         content += "        self._tasks.discard(task)\n"
         content += "        if not task.cancelled() and task.exception() is not None:\n"
-        content += '            logger.error(f"Error in event handler for {method}: {task.exception()}")\n\n'
+        content += '            logger.error(f"Error in event handler for {method}", exc_info=task.exception())\n\n'
 
         content += "    async def cancel_tasks(self) -> None:\n"
         content += '        """Cancel the async handlers still running and wait for them to finish."""\n'
-        content += "        tasks = list(self._tasks)\n"
+        content += "        # Skip the caller: a handler that calls stop() must not cancel itself.\n"
+        content += "        tasks = [t for t in self._tasks if t is not asyncio.current_task()]\n"
         content += "        for task in tasks:\n"
         content += "            task.cancel()\n"
         content += "        await asyncio.gather(*tasks, return_exceptions=True)\n\n"

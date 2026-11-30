@@ -31,6 +31,9 @@ class EventRegistry:
             method: The CDP method name (e.g., "Page.frameAttached")
             callback: Function to call when event occurs.
                      Receives (event_data, session_id) as parameters.
+                     A sync callback runs inline, in event order. An async callback
+                     runs as a task, so it can await CDP commands; async callbacks
+                     for successive events may overlap and finish out of order.
         """
         logger.debug(f"Registering handler for {method}")
         self._handlers[method] = callback
@@ -80,11 +83,14 @@ class EventRegistry:
     def _finish(self, method: str, task: asyncio.Task) -> None:
         self._tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
-            logger.error(f"Error in event handler for {method}: {task.exception()}")
+            logger.error(
+                f"Error in event handler for {method}", exc_info=task.exception()
+            )
 
     async def cancel_tasks(self) -> None:
         """Cancel the async handlers still running and wait for them to finish."""
-        tasks = list(self._tasks)
+        # Skip the caller: a handler that calls stop() must not cancel itself.
+        tasks = [t for t in self._tasks if t is not asyncio.current_task()]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

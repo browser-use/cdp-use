@@ -279,6 +279,9 @@ class CDPClient:
 
     async def stop(self):
         """Stop the message handler and close the WebSocket connection"""
+        # Cancel async event handlers while the read loop can still deliver replies to their cleanup.
+        await self._event_registry.cancel_tasks()
+
         # Cancel the message handler task
         if self._message_handler_task:
             self._message_handler_task.cancel()
@@ -287,7 +290,6 @@ class CDPClient:
             except asyncio.CancelledError:
                 pass
             self._message_handler_task = None
-        await self._event_registry.cancel_tasks()
 
         # Cancel all pending requests
         for future in self.pending_requests.values():
@@ -299,6 +301,9 @@ class CDPClient:
         if self.ws:
             await self.ws.close()
             self.ws = None
+
+        # Handlers started by events that arrived meanwhile; their CDP commands now fail at once.
+        await self._event_registry.cancel_tasks()
 
     async def _handle_messages(self):
         """Continuously handle incoming messages"""
@@ -399,5 +404,7 @@ class CDPClient:
 
         Useful for custom domains (e.g., BrowserUse) where events are
         produced by your application rather than the browser.
+        An async handler runs as a task: this returns once it is started,
+        not when it finishes, and its errors are logged, not returned.
         """
         return await self._event_registry.handle_event(method, params or {}, session_id)
