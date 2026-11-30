@@ -24,11 +24,11 @@ Repository = "https://github.com/browser-use/cdp-use"
 Issues = "https://github.com/browser-use/cdp-use/issues"
 
 [build-system]
-requires = ["hatchling==1.31.0"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["build==1.5.0", "ruff==0.16.0"]
+dev = ["build==1.6.1", "ruff==0.17.6"]
 
 [tool.hatch.build]
 include = ["cdp_use/**/*.py", "cdp_use/py.typed"]
