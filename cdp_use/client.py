@@ -276,40 +276,52 @@ class CDPClient:
         if self.additional_headers:
             connect_kwargs["additional_headers"] = self.additional_headers
         self._stop_task = None
+        self._event_registry.open()
         self.ws = await websockets.connect(self.url, **connect_kwargs)
         self._message_handler_task = asyncio.create_task(self._handle_messages())
 
     async def stop(self):
-        """Stop the message handler and close the WebSocket connection"""
-        # One shutdown at a time: a later or concurrent caller waits for the first.
+        """Stop the message handler and close the WebSocket connection.
+
+        Cancels the async event handlers still running and waits for them to finish.
+        """
+        # One shutdown at a time: a later or concurrent caller waits for the first,
+        # except a handler it is cancelling, which cannot wait for it.
+        current = asyncio.current_task()
         if self._stop_task is None:
-            self._stop_task = asyncio.ensure_future(self._stop(asyncio.current_task()))
+            self._stop_task = asyncio.ensure_future(self._stop(current))
+        elif self._event_registry.running(current):
+            return
         await asyncio.shield(self._stop_task)
 
     async def _stop(self, caller: Optional[asyncio.Task]):
-        # Cancel async event handlers, except one that called stop(), while the read loop
-        # can still deliver replies to their cleanup; it dispatches no new events meanwhile.
-        await self._event_registry.cancel_tasks(skip=caller)
+        try:
+            # Cancel async event handlers, except one that called stop(), while the read loop
+            # can still deliver replies to their cleanup; no new events are dispatched.
+            await self._event_registry.close(skip=caller)
 
-        # Cancel the message handler task
-        if self._message_handler_task:
-            self._message_handler_task.cancel()
-            try:
-                await self._message_handler_task
-            except asyncio.CancelledError:
-                pass
-            self._message_handler_task = None
+            # Cancel the message handler task
+            if self._message_handler_task:
+                self._message_handler_task.cancel()
+                try:
+                    await self._message_handler_task
+                except asyncio.CancelledError:
+                    pass
+                self._message_handler_task = None
 
-        # Cancel all pending requests
-        for future in self.pending_requests.values():
-            if not future.done():
-                future.set_exception(ConnectionError("Client is stopping"))
-        self.pending_requests.clear()
+            # Cancel all pending requests
+            for future in self.pending_requests.values():
+                if not future.done():
+                    future.set_exception(ConnectionError("Client is stopping"))
+            self.pending_requests.clear()
 
-        # Close the websocket connection
-        if self.ws:
-            await self.ws.close()
-            self.ws = None
+            # Close the websocket connection
+            if self.ws:
+                await self.ws.close()
+                self.ws = None
+        except BaseException:
+            self._stop_task = None  # let a later stop() try again
+            raise
 
     async def _handle_messages(self):
         """Continuously handle incoming messages"""
@@ -340,8 +352,6 @@ class CDPClient:
 
                 # Handle event messages (without id, but with method)
                 elif "method" in data:
-                    if self._stop_task is not None:
-                        continue  # stopping: start no new handlers
                     method = data["method"]
                     params = data.get("params", {})
                     session_id = data.get("sessionId")
