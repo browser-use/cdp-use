@@ -281,7 +281,8 @@ class CDPClient:
         """Stop the message handler and close the WebSocket connection.
 
         Async event handlers still running are cancelled but not awaited: CDP
-        commands they send while cleaning up fail instead of getting a reply.
+        commands they send while cleaning up fail instead of getting a reply
+        (or, if start() has run again by then, go to the new connection).
         """
         # Cancel the message handler task (taken first, so a concurrent stop() skips it)
         task, self._message_handler_task = self._message_handler_task, None
