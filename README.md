@@ -50,6 +50,26 @@ async def main():
 asyncio.run(main())
 ```
 
+### Hosted browser endpoint
+
+`CDPClient` also accepts a hosted browser-level `wss://` URL. Pass the complete URL, including its path and query string, and keep the credential-bearing value out of source control.
+
+```python
+import asyncio
+import os
+from cdp_use.client import CDPClient
+
+async def main():
+    async with CDPClient(os.environ["BROWSER_CDP_URL"]) as cdp:
+        version = await cdp.send.Browser.getVersion()
+        targets = await cdp.send.Target.getTargets()
+        print(version["product"], len(targets["targetInfos"]))
+
+asyncio.run(main())
+```
+
+The [Cloudbrowser connection guide](https://cloudbrowser.tv/docs/connections) shows how to obtain a scoped browser-level URL from a hosted Chrome instance.
+
 ### Type Safety in Action
 
 ```python
